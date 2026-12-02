@@ -43,7 +43,7 @@ Issues = "https://github.com/edamlabs/e-arbiter/issues"
 ##### DEPS #####
 [dependency-groups]
 lint = [
-    "e-law[python]>=0.5.4",
+    "e-law[python]>=0.5.6",
     "ruff>=0.17.6",
     "ty>=0.0.110",
     "tach>=0.35.3",
@@ -95,6 +95,11 @@ packages = ["src/earbiter"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/", "tests/", "README.md"]
+
+##### IDENTITY #####
+[tool.edamlabs]
+kind = "service"
+family = "eager"
 
 ##### LAW #####
 [tool.law]
