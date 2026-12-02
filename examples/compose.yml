@@ -1,0 +1,53 @@
+# e-arbiter beside the GPU services it arbitrates. The arbiter reads GPU memory through NVML (capability `utility`
+# only: it holds none), drives containers through the Docker socket, maps a GPU process to its container through the
+# host's /proc (pid: host), and reaches engines on loopback (network_mode: host). `arbiter run <name>` from the host:
+#   docker exec e-arbiter arbiter run transcribe
+services:
+  arbiter:
+    image: ghcr.io/edamlabs/e-arbiter:latest
+    container_name: e-arbiter
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    environment:
+      ARBITER_MARGIN: 512MiB
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - arbiter-state:/var/lib/e-arbiter
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - {driver: nvidia, count: all, capabilities: [utility]}
+
+  vllm:
+    image: vllm-kvcached:0.30   # vLLM + kvcached: elastic KV (see the README)
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      VLLM_SERVER_DEV_MODE: "1"
+      KVCACHED_IPC_NAME: vllm
+    command: --model Qwen/Qwen3-8B --enable-sleep-mode --port 8000
+    labels:
+      arbiter.class: elastic
+      arbiter.elastic: kvcached
+      arbiter.request: 18GiB
+      arbiter.url: http://127.0.0.1:8000
+      arbiter.kv: vllm
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
+
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:89-1.9
+    labels:
+      arbiter.class: resident
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
+
+  transcribe:
+    image: my/transcriber:latest
+    profiles: ["exclusive"]     # created, never started by `up`: `arbiter run transcribe` starts it
+    labels:
+      arbiter.class: exclusive
+      arbiter.request: 15GiB
+    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
+
+volumes:
+  arbiter-state:

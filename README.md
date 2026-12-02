@@ -7,8 +7,6 @@ Elastic LLM engines (vLLM or SGLang on [kvcached](https://github.com/ovg-project
 yield it back in under a second; engines that cannot shrink sleep or stop; services that need the whole card get it
 in turn.
 
-> Status: under construction. The contract below is the target.
-
 ## The contract
 
 ```yaml
@@ -37,10 +35,64 @@ services:
 | `burst` | `arbiter.request`, while running | reserves it, taken from the elastic ones |
 | `exclusive` | the card | sleeps every elastic, admits it, wakes them when it leaves |
 
+Labels, all under the prefix (`ARBITER_PREFIX`, default `arbiter.`):
+
+| Label | For | Meaning |
+|---|---|---|
+| `class` | all | `elastic`, `resident`, `burst` or `exclusive` |
+| `request` | elastic, burst, exclusive | bytes (`19GiB`): an elastic's minimum awake footprint (weights + one request's KV), a burst's or exclusive's reservation |
+| `priority` | elastic, exclusive | higher keeps memory longer, is admitted first |
+| `gpu` | all | the device index (default `0`) |
+| `elastic` | elastic | how it yields: `kvcached` (KV limit, then sleep), `sleep`, or `stop` |
+| `url` | elastic | the engine's base URL, for its sleep endpoints |
+| `kv` | elastic + kvcached | the engine's `KVCACHED_IPC_NAME` |
+| `needs` | any | services it calls while it runs (`vllm,embed`): never put to sleep under it |
+
+## How it decides
+
+Every pass rebuilds the world — GPU memory from NVML, each GPU process mapped to its container through its cgroup,
+each engine's sleep state and KV pool asked of the engine — and a pure arbiter decides, device by device:
+
+- residents are measured; bursts and exclusives reserve `max(request, measured)` while they run; memory no tenant
+  holds (other processes, the driver, a desktop) is never given away; a margin stays free;
+- what is left goes to the elastic tenants by priority: each needs its `request` awake, a kvcached one's KV limit is
+  its floor plus its share of the surplus, and one that does not fit sleeps;
+- a burst or exclusive asked for with `arbiter run` starts only once its card is ready — the elastics in its way
+  asleep first, so it never races them for memory;
+- a tenant another running tenant `needs` is never put to sleep: the decision is held, and reported.
+
+Its invariants are property-tested (hypothesis): no KV limit under a tenant's floor, an exclusive starts alone, a
+needed tenant never sleeps, awake elastics fit their card, and the world converges without flapping.
+
+## Run
+
+```bash
+docker compose -f examples/compose.yml up -d arbiter     # the daemon: one writer per host
+docker exec e-arbiter arbiter status                     # what it sees, and what it would do
+docker exec e-arbiter arbiter run transcribe             # admit a burst or an exclusive tenant
+```
+
+An elastic vLLM needs its sleep endpoints on, and loopback only — they answer without a key:
+`VLLM_SERVER_DEV_MODE=1`, `--enable-sleep-mode`, the port published on `127.0.0.1`. For KV limits it runs on
+[kvcached](https://github.com/ovg-project/kvcached) (`ENABLE_KVCACHED=true`, `KVCACHED_AUTOPATCH=1`,
+`KVCACHED_IPC_NAME`); the arbiter caps the pool through `docker exec` in the engine's own container, so it carries
+neither kvcached nor torch. Never sleep level 2 on quantized weights: it corrupts them on reload.
+
+| Setting | Default | |
+|---|---|---|
+| `ARBITER_MARGIN` | `512MiB` | free on every card beside what tenants declare |
+| `ARBITER_TICK` | `2` | seconds between passes (container events wake it sooner) |
+| `ARBITER_TOLERANCE` | `128MiB` | a KV limit change below this is not republished |
+| `ARBITER_ADMIT_TIMEOUT` | `900` | seconds an `arbiter run` waits, and an ask lives |
+| `ARBITER_STATE` | `/var/lib/e-arbiter` (image) | the lead's lock and the asks |
+| `VLLM_TIMEOUT` | `120` | seconds for one sleep or wake |
+
 ## Limits
 
 - NVIDIA only (NVML). Docker (or Podman's Docker API).
 - Cooperative: only elastic engines shrink. A plain CUDA process cannot be preempted; its declared request protects it.
+- A service that loads its models lazily and stays up (an always-on document converter) is no burst: its reservation
+  would hold the elastics asleep for as long as it runs. Admit it per job with `arbiter run`, or leave it a resident.
 - Not a request router: it moves memory, not traffic.
 
 ## License
