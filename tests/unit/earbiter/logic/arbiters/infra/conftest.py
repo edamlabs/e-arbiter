@@ -7,19 +7,21 @@ from typing import TYPE_CHECKING, Final, Self
 
 import pytest
 
-from earbiter.infra.errors import KvError, ServeError
+from earbiter.infra.errors import KvError, ServeError, SessionError, SnapshotError
 from earbiter.logic.arbiters.arbiter.arbiter import MemoryArbiter
 from earbiter.logic.arbiters.infra.runner import ReconcileRunner
 from earbiter.models.providers.base import Nature, ProviderSpec
 from earbiter.models.providers.compute import Container, ContainerEvent, GpuMemory, GpuProcess
 from earbiter.models.providers.model import KvUsage
-from earbiter.ports.providers.compute import ContainerPort, GpuPort
+from earbiter.ports.providers.compute import ContainerPort, GpuPort, SessionPort
 from earbiter.ports.providers.model import KvPort, ServePort
-from earbiter.ports.providers.store import IntentPort
+from earbiter.ports.providers.store import IntentPort, SnapshotPort
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable
     from types import TracebackType
+
+    from earbiter.models.providers.store import Snapshot
 
 GIB: Final = 2**30
 SPEC: Final = ProviderSpec(name="fake", nature=Nature.DRIVER, capability="fake")
@@ -40,6 +42,8 @@ class FakeWorld:
     asks: set[str] = field(default_factory=set)
     leader: bool = False
     failing: set[str] = field(default_factory=set)
+    snapshots: list[Snapshot] = field(default_factory=list)
+    expiries: dict[str, float] = field(default_factory=dict)
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
     observed: int = 0
 
@@ -179,13 +183,34 @@ class FakeIntents(_Base, IntentPort):
         return frozenset(self.world.asks)
 
 
+class FakeSnapshots(_Base, SnapshotPort):
+    async def write(self, snapshot: Snapshot) -> None:
+        match "snapshot" in self.world.failing:
+            case True:
+                msg = "disk full"
+                raise SnapshotError(msg)
+            case False:
+                self.world.snapshots.append(snapshot)
+                await self.world.record("publish")
+
+
+class FakeSessions(_Base, SessionPort):
+    async def expiries(self) -> dict[str, float]:
+        match "sessions" in self.world.failing:
+            case True:
+                msg = "sablier down"
+                raise SessionError(msg)
+            case False:
+                return dict(self.world.expiries)
+
+
 @pytest.fixture
 def world() -> FakeWorld:
     """An empty 24 GiB card."""
     return FakeWorld()
 
 
-def build(world: FakeWorld, *, other_leads: bool = False) -> ReconcileRunner:
+def build(world: FakeWorld, *, other_leads: bool = False, sessions: bool = True) -> ReconcileRunner:
     """The runner on fakes of every port, over `world`."""
     return ReconcileRunner(
         MemoryArbiter(tolerance=64 * 2**20),
@@ -194,6 +219,8 @@ def build(world: FakeWorld, *, other_leads: bool = False) -> ReconcileRunner:
         serve=FakeServe(world),
         kv=FakeKv(world),
         intents=FakeIntents(world, other_leads=other_leads),
+        snapshots=FakeSnapshots(world),
+        sessions=FakeSessions(world) if sessions else None,
         prefix="arbiter.",
         margin=GIB,
         tick=0.01,

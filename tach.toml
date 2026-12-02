@@ -19,7 +19,12 @@ depends_on = ["earbiter.cli"]
 ### the composition root (cli/lifespan) names every concretion; the commands stand on it.
 [[modules]]
 path = "earbiter.cli"
-depends_on = ["earbiter.logic", "earbiter.providers", "earbiter.infra"]
+depends_on = ["earbiter.api", "earbiter.logic", "earbiter.providers", "earbiter.infra"]
+
+### the Docker gate: a door a scale-to-zero keeper starts tenants through.
+[[modules]]
+path = "earbiter.api"
+depends_on = ["earbiter.logic", "earbiter.infra"]
 
 ##### BUSINESS #####
 [[modules]]

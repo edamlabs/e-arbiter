@@ -1,8 +1,12 @@
-"""ports/providers/store: where the arbiter keeps what outlives one process — who leads, and what was asked for."""
+"""ports/providers/store: where the arbiter keeps what outlives one process — who leads, what was asked for, and the last
+pass for whoever watches."""
 
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from earbiter.ports.providers.base import ProviderPort
+
+if TYPE_CHECKING:
+    from earbiter.models.providers.store import Snapshot
 
 
 @runtime_checkable
@@ -29,4 +33,13 @@ class IntentPort(ProviderPort, Protocol):
 
     async def pending(self, ttl: float) -> frozenset[str]:
         """Every tenant asked for in the last `ttl` seconds; older asks are dropped."""
+        ...
+
+
+@runtime_checkable
+class SnapshotPort(ProviderPort, Protocol):
+    """Where each pass is published for a watcher; replaced whole, never read half-written."""
+
+    async def write(self, snapshot: Snapshot) -> None:
+        """Publishes `snapshot`, replacing the last one."""
         ...

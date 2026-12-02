@@ -1,4 +1,5 @@
-"""ports/providers/compute: the compute capabilities — GPU memory as the driver sees it, and the containers that hold it."""
+"""ports/providers/compute: the compute capabilities — GPU memory as the driver sees it, the containers that hold it,
+and the sessions that keep on-demand ones alive."""
 
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -47,4 +48,13 @@ class ContainerPort(ProviderPort, Protocol):
 
     async def stop(self, name: str) -> None:
         """Stops a container."""
+        ...
+
+
+@runtime_checkable
+class SessionPort(ProviderPort, Protocol):
+    """Who keeps on-demand containers alive: each session's container and when it expires, renewed by use."""
+
+    async def expiries(self) -> dict[str, float]:
+        """Every live session: its container's name, and the unix time it expires at."""
         ...

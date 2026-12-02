@@ -95,8 +95,35 @@ neither kvcached nor torch. Never sleep level 2 on quantized weights: it corrupt
 | `ARBITER_TICK` | `2` | seconds between passes (container events wake it sooner) |
 | `ARBITER_TOLERANCE` | `128MiB` | a KV limit change below this is not republished |
 | `ARBITER_ADMIT_TIMEOUT` | `900` | seconds an `arbiter run` waits, and an ask lives |
-| `ARBITER_STATE` | `/var/lib/e-arbiter` (image) | the lead's lock and the asks |
+| `ARBITER_STATE` | `/var/lib/e-arbiter` (image) | the lead's lock, the asks, and `state.json` |
+| `ARBITER_GATE` | none | the Unix socket the daemon serves the Docker API on, for Sablier |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | the Docker Engine the gate forwards to |
+| `SABLIER_URL` | none | Sablier's base URL (`http://sablier:10000`): each session's expiry in `state.json` |
 | `VLLM_TIMEOUT` | `120` | seconds for one sleep or wake |
+
+## On demand, with Sablier
+
+A service nobody calls should hold no memory. [Sablier](https://github.com/sablierapp/sablier) stops it when its
+session expires and starts it on the next request, each request renewing the session; the arbiter makes room first.
+Sablier talks to Docker through the arbiter's gate (`DOCKER_HOST=unix://<ARBITER_GATE>`): the start of a `burst` or
+`exclusive` tenant returns only once the arbiter has shrunk or slept what is in its way and started it; every other
+call passes through untouched. When the session expires, Sablier stops the tenant and the next pass gives its memory
+back to the elastic engines.
+
+```yaml
+  embed-tei:
+    labels:
+      arbiter.class: burst
+      arbiter.request: 2GiB
+      sablier.enable: "true"
+      sablier.group: embed
+```
+
+## Watch it
+
+Every pass is published to `<ARBITER_STATE>/state.json` (devices, tenants, their sessions, the plan and the last
+actions), replaced atomically and readable by every user. [e-procs](https://github.com/edamlabs/e-procs) shows it live
+in its `arbiter` view, with start (through the arbiter), stop, restart and logs on a key.
 
 ## Limits
 

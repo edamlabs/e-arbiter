@@ -7,8 +7,9 @@ from typing import Final
 import pytest
 
 from earbiter.infra.errors import LabelError, LeadError
-from earbiter.logic.arbiters.arbiter.models import Hold, Phase, SetLimit, Sleep, TenantClass, Wake
-from earbiter.models.providers.compute import ContainerEvent, GpuMemory
+from earbiter.logic.arbiters.arbiter.models import Action, Hold, Phase, SetLimit, Sleep, Start, TenantClass, Wake
+from earbiter.logic.arbiters.infra.runner import ReconcileRunner
+from earbiter.models.providers.compute import Container, ContainerEvent, GpuMemory
 from earbiter.models.providers.model import KvUsage
 from unit.earbiter.logic.arbiters.infra.conftest import GIB, FakeWorld, build
 
@@ -183,3 +184,101 @@ async def test_run_serves_asks_and_drops_them(world: FakeWorld) -> None:
         await task
     assert ("start", "moss") in world.calls
     assert world.asks == set()
+
+
+async def _one_pass(world: FakeWorld, *, sessions: bool = True) -> None:
+    task = asyncio.create_task(build(world, sessions=sessions).run())
+    async with asyncio.timeout(5):
+        await world.until(("publish",))
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_run_publishes_the_pass(world: FakeWorld) -> None:
+    _house(world)
+    world.kv["vllm"] = KvUsage(charged=GIB, limit=2 * GIB)
+    world.expiries = {"embed": 1234.5}
+    await _one_pass(world)
+    snapshot = world.snapshots[0]
+    tenants = {t.name: t for t in snapshot.tenants}
+    assert snapshot.lead is True
+    assert snapshot.devices[0].used == snapshot.devices[0].foreign + 20 * GIB
+    assert tenants["embed"].expires_at == 1234.5
+    assert tenants["vllm"].expires_at is None
+    assert (tenants["vllm"].kv_charged, tenants["vllm"].kv_limit) == (GIB, 2 * GIB)
+    assert [a.kind for a in snapshot.plan] == ["sleep"]
+    assert snapshot.plan[0].at is None
+
+
+async def test_run_publishes_what_it_did_as_recent(world: FakeWorld) -> None:
+    _house(world)
+    world.processes = [p for p in world.processes if p.pid != 3]
+    world.devices = [GpuMemory(0, 24 * GIB, 20 * GIB)]
+    await _one_pass(world)
+    recent = world.snapshots[0].recent
+    assert [(a.kind, a.tenant) for a in recent] == [("set_limit", "vllm")]
+    assert recent[0].at is not None
+    assert recent[0].detail.endswith("GiB")
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "detail"),
+    [
+        (SetLimit("v", 2 * GIB), "set_limit", "2.0GiB"),
+        (Sleep("v"), "sleep", ""),
+        (Wake("v"), "wake", ""),
+        (Start("v"), "start", ""),
+        (Hold("v", "busy"), "hold", "busy"),
+    ],
+)
+async def test_common_view_names_every_action(action: Action, kind: str, detail: str) -> None:
+    view = ReconcileRunner._common_view(action, 1.0)
+    assert (view.kind, view.tenant, view.detail, view.at) == (kind, "v", detail, 1.0)
+
+
+@pytest.mark.parametrize("sessions", [True, False], ids=["keeper-down", "no-keeper"])
+async def test_run_publishes_without_sessions(world: FakeWorld, sessions: bool) -> None:
+    world.add("embed", used=GIB, pid=2, **{"class": "burst", "request": "2GiB"})
+    world.expiries = {"embed": 1.0}
+    world.failing.add("sessions")
+    await _one_pass(world, sessions=sessions)
+    assert world.snapshots[0].tenants[0].expires_at is None
+
+
+async def test_run_survives_a_failed_publish(world: FakeWorld) -> None:
+    world.failing.add("snapshot")
+    task = asyncio.create_task(build(world).run())
+    async with asyncio.timeout(5):
+        await world.passes(3)
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+    assert world.snapshots == []
+
+
+@pytest.mark.parametrize("ref", ["embed", "id-embed", "id-embed"[:12]], ids=["name", "id", "id-prefix"])
+async def test_request_asks_the_leader_and_waits(world: FakeWorld, ref: str) -> None:
+    world.add("embed", running=False, **{"class": "burst", "request": "2GiB"})
+    runner = build(world, other_leads=True)
+
+    async def leader() -> None:
+        await world.until(("ask", "embed"))
+        await runner._containers.start("embed")
+
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        group.create_task(leader())
+        assert await runner.request(ref) is True
+    assert world.calls[-1] == ("drop", "embed")
+
+
+@pytest.mark.parametrize(
+    ("kind", "ref"),
+    [("", "plain"), ("elastic", "plain"), ("burst", "id-pl"), ("burst", "other")],
+    ids=["unlabelled", "elastic", "short-id", "unknown"],
+)
+async def test_request_refuses_what_it_does_not_admit(world: FakeWorld, kind: str, ref: str) -> None:
+    world.add("plain", running=False, **{"class": kind})
+    world.containers["plain"] = world.containers["plain"] if kind else Container("plain", "id-plain", False)
+    assert await build(world).request(ref) is False
+    assert world.calls == []

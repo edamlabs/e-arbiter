@@ -1,6 +1,7 @@
 """logic/arbiters/infra/runner: the reconcile loop — observe the world, let the arbiter decide, carry its actions out."""
 
 import asyncio
+import time
 from collections import deque
 from contextlib import suppress
 from dataclasses import replace
@@ -24,16 +25,17 @@ from earbiter.logic.arbiters.arbiter.models import (
     Wake,
     Yield,
 )
-from earbiter.logic.arbiters.infra.bank import LabelKey, LabelSeparator
+from earbiter.logic.arbiters.infra.bank import ADMITTED, RECENT, ActionKind, LabelKey, LabelSeparator
+from earbiter.models.providers.store import ActionView, DeviceView, Snapshot, TenantView
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from earbiter.logic.ports.arbiters import ArbiterPort
     from earbiter.models.providers.compute import Container
-    from earbiter.ports.providers.compute import ContainerPort, GpuPort
+    from earbiter.ports.providers.compute import ContainerPort, GpuPort, SessionPort
     from earbiter.ports.providers.model import KvPort, ServePort
-    from earbiter.ports.providers.store import IntentPort
+    from earbiter.ports.providers.store import IntentPort, SnapshotPort
 
 BYTES: Final[TypeAdapter[ByteSize]] = TypeAdapter(ByteSize)
 
@@ -51,6 +53,8 @@ class ReconcileRunner:
         serve: ServePort,
         kv: KvPort,
         intents: IntentPort,
+        snapshots: SnapshotPort,
+        sessions: SessionPort | None,
         prefix: str,
         margin: int,
         tick: float,
@@ -62,6 +66,10 @@ class ReconcileRunner:
         self._serve = serve
         self._kv = kv
         self._intents = intents
+        self._snapshots = snapshots
+        self._sessions = sessions
+        self._recent: deque[ActionView] = deque(maxlen=RECENT)
+        self._wake = asyncio.Event()
         self._ttl = ttl
         self._prefix = prefix
         self._margin = margin
@@ -169,6 +177,7 @@ class ReconcileRunner:
                     await self._containers.start(tenant.name)
                 case Hold(reason=reason), _:
                     logger.warning("arbiter.hold", tenant=tenant.name, reason=reason)
+                    self._recent.append(self._common_view(action, time.time()))
                     return
                 case _:
                     logger.error("arbiter.unreachable", tenant=tenant.name, action=type(action).__name__)
@@ -177,6 +186,7 @@ class ReconcileRunner:
             logger.error("arbiter.apply.failed", tenant=tenant.name, action=type(action).__name__, error=str(error))
             return
         logger.info("arbiter.applied", tenant=tenant.name, action=type(action).__name__, detail=repr(action))
+        self._recent.append(self._common_view(action, time.time()))
 
     async def _step_apply(self, state: State, actions: tuple[Action, ...]) -> None:
         """The actions in order: a sleep lands before the start it makes room for."""
@@ -184,6 +194,74 @@ class ReconcileRunner:
         queue = deque(actions)
         while queue:
             await self._step_apply_one(queue.popleft(), tenants)
+
+    @staticmethod
+    def _common_view(action: Action, at: float | None) -> ActionView:
+        """One action as a watcher reads it: its kind, its tenant, what it carries."""
+        match action:
+            case SetLimit(tenant=tenant, limit=limit):
+                return ActionView(ActionKind.SET_LIMIT, tenant, BYTES.validate_python(limit).human_readable(), at)
+            case Hold(tenant=tenant, reason=reason):
+                return ActionView(ActionKind.HOLD, tenant, reason, at)
+            case Sleep(tenant=tenant):
+                return ActionView(ActionKind.SLEEP, tenant, "", at)
+            case Wake(tenant=tenant):
+                return ActionView(ActionKind.WAKE, tenant, "", at)
+            case _:
+                return ActionView(ActionKind.START, action.tenant, "", at)
+
+    async def _run_expiries(self) -> dict[str, float]:
+        """Each live session's expiry; none when no session keeper is wired or it does not answer."""
+        match self._sessions:
+            case None:
+                return {}
+            case sessions:
+                try:
+                    return await sessions.expiries()
+                except ProviderError as error:
+                    logger.warning("arbiter.sessions.failed", error=str(error))
+                    return {}
+
+    async def _run_publish(self, state: State, actions: tuple[Action, ...]) -> None:
+        """The pass for whoever watches; a failure to publish never stops the loop."""
+        expiries = await self._run_expiries()
+        snapshot = Snapshot(
+            at=time.time(),
+            lead=True,
+            devices=tuple(
+                DeviceView(
+                    index=d.index,
+                    total=d.total,
+                    used=d.foreign + sum(t.measured for t in state.tenants if t.gpu == d.index),
+                    margin=d.margin,
+                    foreign=d.foreign,
+                )
+                for d in state.devices
+            ),
+            tenants=tuple(
+                TenantView(
+                    name=t.name,
+                    kind=t.kind,
+                    gpu=t.gpu,
+                    phase=t.phase,
+                    request=t.request,
+                    priority=t.priority,
+                    yields=t.yields,
+                    needs=tuple(sorted(t.needs)),
+                    measured=t.measured,
+                    kv_charged=t.kv_charged,
+                    kv_limit=t.kv_limit,
+                    expires_at=expiries.get(t.name),
+                )
+                for t in state.tenants
+            ),
+            plan=tuple(self._common_view(a, None) for a in actions),
+            recent=tuple(self._recent),
+        )
+        try:
+            await self._snapshots.write(snapshot)
+        except ProviderError as error:
+            logger.warning("arbiter.publish.failed", error=str(error))
 
     async def _common_pause(self, wake: asyncio.Event) -> None:
         """Until the next tick, or sooner when `wake` is set by a container event."""
@@ -210,6 +288,12 @@ class ReconcileRunner:
         wake = asyncio.Event()
         while not any(isinstance(a, Start) and a.tenant == name for a in await self.step(frozenset({name}))):
             await self._common_pause(wake)
+
+    def _request_admitted(self, container: Container, ref: str) -> bool:
+        """Whether `ref` names this container, and the arbiter admits its starts."""
+        named = ref in {container.name, container.id} or (len(ref) >= ADMITTED.PREFIX and container.id.startswith(ref))
+        kind = container.labels.get(f"{self._prefix}{LabelKey.CLASS}")
+        return named and kind in ADMITTED.CLASSES
 
     async def _run_events(self, wake: asyncio.Event) -> None:
         """Every container start or death wakes the loop at once."""
@@ -242,6 +326,18 @@ class ReconcileRunner:
             case _:
                 await self._admit_led(name)
 
+    async def request(self, ref: str) -> bool:
+        """Start, through the leader, the burst or exclusive tenant a container name or id names, once its card is ready;
+        False, and nothing done, when `ref` names no such tenant. The caller bounds the wait."""
+        containers = await self._containers.containers()
+        match next((c.name for c in containers if self._request_admitted(c, ref)), None):
+            case None:
+                return False
+            case name:
+                self._wake.set()
+                await self._admit_led(name)
+                return True
+
     async def run(self) -> None:
         """The loop, until cancelled: a pass on every container event and at every tick, with the asks of other
         processes; refused when another process already leads."""
@@ -251,12 +347,12 @@ class ReconcileRunner:
                 raise LeadError(msg)
             case _:
                 pass
-        wake = asyncio.Event()
         async with asyncio.TaskGroup() as group:
-            group.create_task(self._run_events(wake))
+            group.create_task(self._run_events(self._wake))
             while True:
-                started = {
-                    a.tenant for a in await self.step(await self._intents.pending(self._ttl)) if isinstance(a, Start)
-                }
+                state, actions = await self.plan(await self._intents.pending(self._ttl))
+                await self._step_apply(state, actions)
+                await self._run_publish(state, actions)
+                started = {a.tenant for a in actions if isinstance(a, Start)}
                 await asyncio.gather(*(self._intents.drop(name) for name in started))
-                await self._common_pause(wake)
+                await self._common_pause(self._wake)
