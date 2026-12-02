@@ -197,6 +197,7 @@ empty_parameter_set_mark = "fail_at_collect"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
+    "slow: slow tests (deselect with -m 'not slow')",
     "integration: needs a real GPU, Docker daemon or engine; stays out of the default run: `make integration`",
 ]
 
