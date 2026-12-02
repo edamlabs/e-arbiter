@@ -1,6 +1,6 @@
 """logic/arbiters/arbiter/arbiter: GPU memory, device by device — elastic tenants get what the others leave."""
 
-from itertools import accumulate
+from functools import reduce
 
 from earbiter.logic.arbiters.arbiter.models import (
     Action,
@@ -91,14 +91,30 @@ class MemoryArbiter(ArbiterPort):
             case _:
                 return [Hold(pending[0].name, f"needs {pending[0].request} bytes, {budget} free"), *waiting]
 
+    @staticmethod
+    def _run_fit(elastics: list[Tenant], budget: int, needed: dict[str, str]) -> tuple[frozenset[str], int]:
+        """Greedy by priority: a tenant that fits takes its request; one that does not is skipped — unless an active
+        tenant needs it awake, when what it holds still counts. The names that fit, and what is taken in all."""
+
+        def take(acc: tuple[frozenset[str], int], tenant: Tenant) -> tuple[frozenset[str], int]:
+            fits, taken = acc
+            match (taken + tenant.request <= budget, tenant.phase is Phase.AWAKE and tenant.name in needed):
+                case (True, _):
+                    return fits | {tenant.name}, taken + tenant.request
+                case (False, True):
+                    return fits, taken + tenant.request
+                case _:
+                    return fits, taken
+
+        return reduce(take, elastics, (frozenset(), 0))
+
     def _run_elastic(self, tenants: list[Tenant], budget: int, needed: dict[str, str]) -> list[Action]:
         """Elastic tenants by priority: each that fits stays or wakes, each that does not sleeps; kvcached ones share the rest."""
         elastics = sorted(
             (t for t in tenants if t.kind is TenantClass.ELASTIC and t.phase is not Phase.PENDING),
             key=lambda t: (-t.priority, t.name),
         )
-        totals = list(accumulate(t.request for t in elastics))
-        fits = {t.name for t, total in zip(elastics, totals, strict=True) if total <= budget}
+        fits, taken = self._run_fit(elastics, budget, needed)
         moves = [
             *(Wake(t.name) for t in elastics if t.name in fits and t.phase is not Phase.AWAKE),
             *(
@@ -108,8 +124,7 @@ class MemoryArbiter(ArbiterPort):
             ),
         ]
         kept = [t for t in elastics if t.name in fits and t.phase is Phase.AWAKE]
-        surplus = budget - sum(t.request for t in elastics if t.name in fits)
-        return [*moves, *self._run_limits(kept, surplus), *self._run_bursts(tenants, budget, moves)]
+        return [*moves, *self._run_limits(kept, max(budget - taken, 0)), *self._run_bursts(tenants, budget, moves)]
 
     @staticmethod
     def _run_bursts(tenants: list[Tenant], budget: int, moves: list[Action]) -> list[Action]:

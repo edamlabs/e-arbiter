@@ -69,7 +69,7 @@ class VllmDriver(ServePort):
             async with self._common_session.get(url + VllmPath.IS_SLEEPING) as response:
                 response.raise_for_status()
                 return bool((await response.json())["is_sleeping"])
-        except (aiohttp.ClientError, KeyError) as error:
+        except (aiohttp.ClientError, KeyError, ValueError) as error:
             msg = f"{url}{VllmPath.IS_SLEEPING}: {error}"
             raise ServeError(msg) from error
 

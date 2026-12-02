@@ -130,6 +130,15 @@ async def test_elastics_by_priority_the_lower_one_sleeps() -> None:
     assert not any(isinstance(a, Sleep) and a.tenant == "vllm" for a in actions)
 
 
+async def test_a_needed_elastic_that_does_not_fit_still_counts() -> None:
+    needy = Tenant("e", TenantClass.ELASTIC, 0, Phase.AWAKE, needs=frozenset({"a"}), yields=Yield.KVCACHED)
+    first = replace(VLLM, name="f", priority=1, request=12 * GIB, measured=0)
+    held = replace(VLLM, name="a", request=12 * GIB, measured=0)
+    actions = ARBITER.run(State((CARD,), (first, held, needy)))
+    assert Hold("a", "it does not fit, but e needs it") in actions
+    assert Sleep("e") in actions
+
+
 async def test_footprint_past_request_holds_the_limit() -> None:
     swollen = replace(VLLM, measured=30 * GIB, request=19 * GIB)
     (action,) = ARBITER.run(State((Device(0, 64 * GIB, GIB),), (swollen,)))
@@ -262,16 +271,24 @@ async def test_invariant_awake_elastics_fit_after_the_actions() -> None:
     check()
 
 
-async def test_invariant_settles_by_the_third_pass() -> None:
-    """Two-step by design — a wake re-splits KV limits, a slept elastic lets the exclusive start —, then nothing moves."""
+async def test_invariant_converges_without_flapping() -> None:
+    """Every pass carried out, the world settles: a wake re-splits KV limits, a slept elastic lets an exclusive start,
+    a slept dependant frees what it needed — each a pass, at most one per tenant — and nothing slept is woken again."""
 
     @settings(max_examples=400)
     @given(_worlds())
     def check(state: State) -> None:
-        first = ARBITER.run(state)
-        second = ARBITER.run(after := _apply(state, first))
-        assert all(isinstance(a, Hold | SetLimit | Start) for a in second)
-        third = ARBITER.run(_apply(after, second))
-        assert [a for a in third if not isinstance(a, Hold)] == []
+        moves = (Sleep, Wake, SetLimit, Start)
+        slept: set[str] = set()
+        woken: set[str] = set()
+        passes = [ARBITER.run(state)]
+        world = state
+        while [a for a in passes[-1] if isinstance(a, moves)] and len(passes) <= len(state.tenants) + 2:
+            slept |= {a.tenant for a in passes[-1] if isinstance(a, Sleep)}
+            woken |= {a.tenant for a in passes[-1] if isinstance(a, Wake)}
+            world = _apply(world, passes[-1])
+            passes.append(ARBITER.run(world))
+        assert [a for a in passes[-1] if isinstance(a, moves)] == []
+        assert not slept & woken
 
     check()

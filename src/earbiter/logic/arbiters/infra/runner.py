@@ -239,7 +239,7 @@ class ReconcileRunner:
         match await self._intents.lead():
             case True:
                 await self._admit_alone(name)
-            case False:
+            case _:
                 await self._admit_led(name)
 
     async def run(self) -> None:
@@ -249,7 +249,7 @@ class ReconcileRunner:
             case False:
                 msg = "another arbiter leads this host"
                 raise LeadError(msg)
-            case True:
+            case _:
                 pass
         wake = asyncio.Event()
         async with asyncio.TaskGroup() as group:
