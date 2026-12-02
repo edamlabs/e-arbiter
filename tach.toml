@@ -1,0 +1,26 @@
+##### ROOTS #####
+source_roots = ["src"]
+exclude = ["tests", "docs", "scripts"]
+
+##### RULES #####
+forbid_circular_dependencies = true
+### the import table of the layers, edge by edge: an import that is not an edge fails. Layers look only down.
+exact = false
+root_module = "forbid"
+
+[rules]
+unused_ignore_directives = "error"
+
+##### DOOR #####
+[[modules]]
+path = "earbiter"
+depends_on = ["earbiter.cli"]
+
+[[modules]]
+path = "earbiter.cli"
+depends_on = ["earbiter.infra"]
+
+##### FLOOR #####
+[[modules]]
+path = "earbiter.infra"
+depends_on = []

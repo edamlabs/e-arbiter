@@ -1,0 +1,218 @@
+##### BUILD #####
+[build-system]
+requires = ["hatchling>=1.32", "uv-dynamic-versioning>=0.14.1"]
+build-backend = "hatchling.build"
+
+##### PROJECT #####
+[project]
+name = "e-arbiter"
+dynamic = ["version"]
+description = "GPU memory arbiter for Docker Compose: N services on NVIDIA GPUs, each declaring its share by labels; elastic LLM engines (vLLM + kvcached) yield the rest"
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICEN[CS]E*"]
+authors = [{ name = "damvolkov", email = "damvolkovv@gmail.com" }]
+keywords = ["gpu", "nvidia", "docker", "compose", "vllm", "kvcached", "scheduler"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    ##### core #####
+    "structlog>=26.1",
+    "beartype>=0.22.9",
+    "cyclopts>=4.25.3",
+    ##### data #####
+    "msgspec>=0.21",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.6",
+]
+
+[project.scripts]
+arbiter = "earbiter.main:main"
+
+[project.urls]
+Homepage = "https://github.com/edamlabs/e-arbiter"
+Source = "https://github.com/edamlabs/e-arbiter"
+Issues = "https://github.com/edamlabs/e-arbiter/issues"
+
+##### DEPS #####
+[dependency-groups]
+lint = [
+    "e-law[python]>=0.5.4",
+    "ruff>=0.17.6",
+    "ty>=0.0.110",
+    "tach>=0.35.3",
+    "validate-pyproject[all]>=0.27",
+    "zizmor>=1.33.1",
+]
+test = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1",
+    "pytest-xdist[psutil]>=3.8",
+    "pytest-randomly>=5.1.0",
+    "pytest-timeout>=2.4",
+    "hypothesis>=6.140",
+]
+docs = [
+    "mkdocstrings[python]>=1.0.8",
+    "zensical>=0.1.3",
+]
+dev = [
+    { include-group = "lint" },
+    { include-group = "test" },
+    { include-group = "docs" },
+    "prek>=0.5.11",
+    ### structural rewrite of e-arkhetypo common at materialization time (scripts/common.py).
+    "libcst>=1.9",
+]
+
+[tool.uv]
+required-version = ">=0.12"
+default-groups = ["dev"]
+exclude-newer = "7 days"
+### first-party and fast-shipping tools publish same-day: exempt them from the freshness guard.
+exclude-newer-package = { "e-law" = "2100-01-01T00:00:00Z", "ty" = "2100-01-01T00:00:00Z" }
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+##### VERSION #####
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+[tool.uv-dynamic-versioning]
+vcs = "git"
+style = "pep440"
+bump = true
+fallback-version = "0.0.0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/earbiter"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "README.md"]
+
+##### LAW #####
+[tool.law]
+roots = ["src", "tests"]
+catalog = ["eager"]
+
+### the floor's own exceptions travel with it from e-arkhetypo common, verbatim but for the path.
+[[tool.law.exception]]
+rule = "symbolon.no-object"
+path = "src/earbiter/infra/logger.py"
+reach = "pragma"
+reason = "a value a log line carries, or a serializer's fallback hands back: anything at all is the contract."
+approved = "Damien, 2026-12-02"
+
+[[tool.law.exception]]
+rule = "symbolon.no-any-signature"
+path = "src/earbiter/infra/proxy.py"
+reach = "pragma"
+reason = "The proxy forwards whatever attribute its target has: the return is the target's, unknowable here."
+approved = "Damien, 2026-12-02"
+
+[[tool.law.exception]]
+rule = "symbolon.no-object"
+path = "src/earbiter/infra/logger.py"
+reach = "file"
+reason = "anything at all is this value's contract (an event, a payload cell, a struct field): the renewal (TODO_renewal 8) types it where a narrower type exists."
+approved = "Damien, 2026-12-02"
+expires = "2027-03-31"
+
+[[tool.law.exception]]
+rule = "natures.infra-root"
+path = "src/earbiter/infra/proxy.py"
+reach = "file"
+reason = "infra/ still holds modules outside the closed category set: the renewal (TODO_renewal 7) moves each to its layer or declares it."
+approved = "Damien, 2026-12-02"
+expires = "2027-03-31"
+
+##### LINT #####
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "F", "E", "W", "I", "N", "UP", "B", "A", "C4", "DTZ", "T10", "T20", "EM", "ISC",
+    "PIE", "PT", "RET", "SIM", "TID", "TC", "ARG", "PTH", "PL", "PERF", "FURB",
+    "ASYNC", "S", "BLE", "FBT", "LOG", "G", "RUF", "ANN",
+]
+ignore = ["E501", "ISC001", "PLR0913"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S106", "PLR2004", "ARG", "FBT", "ANN401"]
+"scripts/**" = ["T20", "S603", "S607", "PTH"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["earbiter"]
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = [
+    "pydantic.BaseModel",
+    "msgspec.Struct",
+]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "config is an injected contract: pydantic-settings, never os.environ"
+"os.getenv".msg = "config is an injected contract: pydantic-settings, never os.getenv"
+"pytest.mark.xfail".msg = "a red is never hidden: fix the code or the expectation"
+"pytest.xfail".msg = "a red is never hidden: fix the code or the expectation"
+"pytest.mark.skip".msg = "a red is never hidden: a test that cannot run errors"
+"pytest.mark.skipif".msg = "a red is never hidden: a test that cannot run errors"
+"pytest.skip".msg = "a red is never hidden: a test that cannot run errors"
+"pytest.importorskip".msg = "a red is never hidden: a missing dependency is an error"
+"unittest.skip".msg = "a red is never hidden: a test that cannot run errors"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+##### TYPES #####
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+include = ["src", "tests", "scripts"]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+##### TEST #####
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib", "-ra"]
+pythonpath = ["src", "tests"]
+strict = true
+filterwarnings = ["error"]
+timeout = "60"
+empty_parameter_set_mark = "fail_at_collect"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs a real GPU, Docker daemon or engine; stays out of the default run: `make integration`",
+]
+
+##### COVERAGE #####
+[tool.coverage.run]
+### the floor materialized from e-arkhetypo common is proven at its source; the gate covers e-arbiter's own code.
+source_pkgs = ["earbiter"]
+omit = [
+    "*/src/earbiter/infra/logger.py",
+    "*/src/earbiter/infra/proxy.py",
+]
+branch = true
+parallel = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "@overload", "raise NotImplementedError", '^\s*\.\.\.$']
