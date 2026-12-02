@@ -1,7 +1,18 @@
-# e-arbiter
+<p align="center">
+  <a href="https://github.com/edamlabs/e-arbiter/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/edamlabs/e-arbiter/ci.yml?label=test" alt="CI"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.14-166b7e" alt="Python"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/edamlabs/e-arbiter?color=166b7e" alt="License"></a>
+</p>
 
-GPU memory arbiter for Docker Compose. N services share NVIDIA GPUs; each declares its share with labels, and the
-arbiter keeps the sum inside the card — Kubernetes-style requests, on one host, without Kubernetes.
+<p align="center">
+  <img src="assets/logo.svg" alt="e-arbiter" height="110" />
+</p>
+
+**One GPU, many services, no OOM.** e-arbiter is a GPU memory arbiter for Docker Compose. N services share NVIDIA
+GPUs; each declares its share with labels, and the arbiter keeps the sum inside the card — Kubernetes-style requests,
+on one host, without Kubernetes.
+
+Part of the **EDamLabs eager series**: EDamLabs' own e- products ([EDamLabs families](https://github.com/edamlabs/e-workbench#identity)).
 
 Elastic LLM engines (vLLM or SGLang on [kvcached](https://github.com/ovg-project/kvcached)) take whatever is free and
 yield it back in under a second; engines that cannot shrink sleep or stop; services that need the whole card get it

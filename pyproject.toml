@@ -94,6 +94,11 @@ packages = ["src/earbiter"]
 [tool.hatch.build.targets.sdist]
 include = ["src/", "tests/", "README.md"]
 
+##### IDENTITY #####
+[tool.edamlabs]
+kind = "service"
+family = "eager"
+
 ##### LAW #####
 [tool.law]
 roots = ["src", "tests"]
