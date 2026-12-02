@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- An awake elastic that no longer fits stays awake at its KV floor (Hold, reported) when the over-commit comes from
+  tenants it outranks or from memory nobody declared; it sleeps only for other elastics or a burst that outranks it.
+  A burst is admitted only when every awake elastic of its priority or higher still fits beside it. Found live under
+  load (12 vLLM generations + both TEIs cold + docling converting, 2026-12-02): all 200, 0 OOM, peak 22.2/24 GiB — but
+  docling's model load (memory no tenant declared) put vLLM to sleep for seconds. vLLM first: the newcomer meets the
+  full card, never the engine already serving.
+- The KV limit of an elastic kept awake past its fit is its floor (surplus 0); before, the surplus was counted as if
+  it had not been kept.
 - Gate: the daemon serves the Docker Engine API on `ARBITER_GATE` (aiohttp, Unix socket) for Sablier; a burst or
   exclusive tenant's `POST /containers/{id}/start` waits for the arbiter's admission (ask → leader makes room →
   starts it → 204), every other call is streamed through to `DOCKER_SOCKET`. Sablier v1.22.1 honours `DOCKER_HOST`
