@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- An exclusive is admitted against the card less what its sleeping elastics still hold: vLLM asleep keeps ~1 GiB (CUDA
+  context, measured live with h2o and clef on the 4090), which the budget counted nowhere — h2o (18.7 GiB) was admitted
+  with a 1 GiB over-count. Scoped to exclusive admission: counting it in the elastics' own fit made hypothesis find
+  wake/sleep flapping between several elastics, twice; the elastic fit stays as it was.
 - A hold is logged and published to `recent` once, when it appears, not on every pass: with docling labelled (2 GiB
   burst) and both TEIs up, the card is over-committed and vLLM is held at its floor for as long as it lasts — every
   2 s a warning, and the e-procs view's recent actions buried under the same line.
