@@ -286,3 +286,17 @@ async def test_request_refuses_what_it_does_not_admit(world: FakeWorld, kind: st
     world.containers["plain"] = world.containers["plain"] if kind else Container("plain", "id-plain", False)
     assert await build(world).request(ref) is False
     assert world.calls == []
+
+
+async def test_step_reports_a_hold_once_while_it_lasts(world: FakeWorld) -> None:
+    _house(world)
+    runner = build(world)
+    await runner.step()
+    await runner.step()
+    assert [a.kind for a in runner._recent].count("hold") == 1
+    world.devices = [GpuMemory(0, 24 * GIB, 20 * GIB)]
+    world.processes = [p for p in world.processes if p.pid != 3]
+    await runner.step()
+    _house(world)
+    await runner.step()
+    assert [a.kind for a in runner._recent].count("hold") == 2

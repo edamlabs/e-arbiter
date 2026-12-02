@@ -69,6 +69,7 @@ class ReconcileRunner:
         self._snapshots = snapshots
         self._sessions = sessions
         self._recent: deque[ActionView] = deque(maxlen=RECENT)
+        self._holds: frozenset[Hold] = frozenset()
         self._wake = asyncio.Event()
         self._ttl = ttl
         self._prefix = prefix
@@ -175,6 +176,8 @@ class ReconcileRunner:
                     await self._serve.wake(tenant.url)
                 case Start(), _:
                     await self._containers.start(tenant.name)
+                case Hold(), _ if action in self._holds:
+                    return
                 case Hold(reason=reason), _:
                     logger.warning("arbiter.hold", tenant=tenant.name, reason=reason)
                     self._recent.append(self._common_view(action, time.time()))
@@ -189,11 +192,13 @@ class ReconcileRunner:
         self._recent.append(self._common_view(action, time.time()))
 
     async def _step_apply(self, state: State, actions: tuple[Action, ...]) -> None:
-        """The actions in order: a sleep lands before the start it makes room for."""
+        """The actions in order: a sleep lands before the start it makes room for. A hold is reported once, while it
+        lasts."""
         tenants = {t.name: t for t in state.tenants}
         queue = deque(actions)
         while queue:
             await self._step_apply_one(queue.popleft(), tenants)
+        self._holds = frozenset(a for a in actions if isinstance(a, Hold))
 
     @staticmethod
     def _common_view(action: Action, at: float | None) -> ActionView:
