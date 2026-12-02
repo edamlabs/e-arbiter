@@ -24,9 +24,11 @@ class MemoryArbiter(ArbiterPort):
 
     Per device, residents are measured, bursts and exclusives reserve `max(request, measured)` while they run, a margin
     stays free, and what is left — the budget — goes to the elastic tenants by priority: each needs its `request` awake,
-    a kvcached one shares the surplus as its KV limit, and one that does not fit sleeps. A burst asked for is admitted
-    only when its reservation puts to sleep no elastic of its priority or higher: it may shrink their KV, never sleep
-    them; it waits otherwise. A pending exclusive is started
+    a kvcached one shares the surplus as its KV limit. One that does not fit sleeps when other elastics take its room
+    or a burst outranks it; when only tenants it outranks (or memory nobody declared) over-commit the card, it stays
+    awake at its floor — held, reported: the newcomer meets the full card, never the engine already serving. A burst asked for is
+    admitted only when every awake elastic of its priority or higher still fits beside it: it may shrink their KV,
+    never sleep them; it waits otherwise. A pending exclusive is started
     only when every elastic of its device sleeps and no other exclusive runs. A tenant another running tenant needs is
     never put to sleep: the decision that would is held, with its reason."""
 
@@ -113,13 +115,14 @@ class MemoryArbiter(ArbiterPort):
         self, elastics: list[Tenant], bursts: list[Tenant], budget: int, needed: dict[str, str]
     ) -> tuple[list[Tenant], int]:
         """The pending bursts admitted, by priority, and the budget their reservations leave: a burst is admitted only
-        when the elastics of its priority or higher that fit without it still fit with it."""
+        when every awake elastic of its priority or higher still fits with it."""
 
         def admit(acc: tuple[list[Tenant], int], burst: Tenant) -> tuple[list[Tenant], int]:
             admitted, left = acc
             ranked = [e for e in elastics if e.priority >= burst.priority]
+            awake = {e.name for e in ranked if e.phase is Phase.AWAKE}
             reserve = max(burst.request, burst.measured)
-            kept = self._run_fit(ranked, left, needed)[0] == self._run_fit(ranked, left - reserve, needed)[0]
+            kept = awake <= self._run_fit(ranked, left - reserve, needed)[0]
             return ([*admitted, burst], left - reserve) if kept and reserve <= left else (admitted, left)
 
         return reduce(admit, sorted(bursts, key=lambda t: (-t.priority, t.name)), ([], budget))
@@ -134,18 +137,31 @@ class MemoryArbiter(ArbiterPort):
         pending = [t for t in tenants if t.kind is TenantClass.BURST and t.phase is Phase.PENDING]
         admitted, budget = self._run_admit(elastics, pending, budget, needed)
         fits, taken = self._run_fit(elastics, budget, needed)
+        outranks = max(
+            (
+                t.priority
+                for t in [*admitted, *tenants]
+                if t.kind is TenantClass.BURST
+                and t.phase is not Phase.STOPPED
+                and (t.phase is Phase.AWAKE or t in admitted)
+            ),
+            default=None,
+        )
+        yields = {t.name for t in elastics if t.request <= budget or (outranks is not None and outranks > t.priority)}
         moves = [
             *(Wake(t.name) for t in elastics if t.name in fits and t.phase is not Phase.AWAKE),
             *(
                 self._run_sleep(t, needed, "it does not fit")
+                if t.name in yields
+                else Hold(t.name, "the card is over-committed by tenants it outranks: kept awake at its floor")
                 for t in elastics
                 if t.name not in fits and t.phase is Phase.AWAKE
             ),
         ]
-        kept = [t for t in elastics if t.name in fits and t.phase is Phase.AWAKE]
+        kept = [t for t in elastics if t.phase is Phase.AWAKE and (t.name in fits or t.name not in yields)]
         return [
             *moves,
-            *self._run_limits(kept, max(budget - taken, 0)),
+            *self._run_limits(kept, max(budget - taken - sum(t.request for t in kept if t.name not in fits), 0)),
             *self._run_bursts(pending, {t.name for t in admitted}, moves),
         ]
 

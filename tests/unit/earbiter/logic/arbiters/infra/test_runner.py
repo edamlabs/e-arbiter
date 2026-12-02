@@ -36,7 +36,8 @@ async def test_plan_reads_tenants_and_memory_nobody_declared(world: FakeWorld) -
     assert tenants["vllm"].kind is TenantClass.ELASTIC
     assert tenants["vllm"].measured == 18 * GIB
     assert state.devices[0].foreign == 3 * GIB
-    assert actions == (Sleep("vllm"),)
+    assert isinstance(actions[0], Hold)
+    assert actions[0].tenant == "vllm"
 
 
 async def test_plan_phases_stopped_pending_asleep(world: FakeWorld) -> None:
@@ -72,8 +73,11 @@ async def test_plan_bad_labels_raise(world: FakeWorld) -> None:
 
 async def test_step_sleeps_through_the_engine_and_limits_kv(world: FakeWorld) -> None:
     _house(world)
+    world.add("doc", used=GIB, pid=4, **{"class": "burst", "request": "1GiB", "priority": "1"})
+    world.devices = [GpuMemory(0, 24 * GIB, 24 * GIB)]
     assert await build(world).step() == (Sleep("vllm"),)
     assert world.calls == [("sleep", URL)]
+    del world.containers["doc"]
     world.devices = [GpuMemory(0, 24 * GIB, 4 * GIB)]
     world.processes = []
     world.sleeping[URL] = False
@@ -84,7 +88,7 @@ async def test_step_sleeps_through_the_engine_and_limits_kv(world: FakeWorld) ->
 
 async def test_step_stop_yielding_elastic_is_stopped_and_started(world: FakeWorld) -> None:
     world.add("llama", used=20 * GIB, pid=1, **{"class": "elastic", "elastic": "stop", "request": "20GiB"})
-    world.add("burst", used=10 * GIB, pid=2, **{"class": "burst", "request": "10GiB"})
+    world.add("burst", used=10 * GIB, pid=2, **{"class": "burst", "request": "10GiB", "priority": "1"})
     world.devices = [GpuMemory(0, 24 * GIB, 24 * GIB)]
     await build(world).step()
     assert ("stop", "llama") in world.calls
@@ -118,7 +122,7 @@ async def test_step_holds_a_needed_elastic(world: FakeWorld) -> None:
 
 async def test_step_an_elastic_without_a_way_to_yield_is_left_alone(world: FakeWorld) -> None:
     world.add("bare", used=20 * GIB, pid=1, **{"class": "elastic", "request": "20GiB"})
-    world.add("doc", used=10 * GIB, pid=2, **{"class": "burst", "request": "10GiB"})
+    world.add("doc", used=10 * GIB, pid=2, **{"class": "burst", "request": "10GiB", "priority": "1"})
     world.devices = [GpuMemory(0, 24 * GIB, 30 * GIB)]
     assert await build(world).step() == (Sleep("bare"),)
     assert world.calls == []
@@ -207,7 +211,7 @@ async def test_run_publishes_the_pass(world: FakeWorld) -> None:
     assert tenants["embed"].expires_at == 1234.5
     assert tenants["vllm"].expires_at is None
     assert (tenants["vllm"].kv_charged, tenants["vllm"].kv_limit) == (GIB, 2 * GIB)
-    assert [a.kind for a in snapshot.plan] == ["sleep"]
+    assert [a.kind for a in snapshot.plan] == ["hold"]
     assert snapshot.plan[0].at is None
 
 
