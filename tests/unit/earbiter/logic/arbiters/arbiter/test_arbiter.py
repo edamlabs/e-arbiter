@@ -24,6 +24,7 @@ from earbiter.logic.arbiters.arbiter.models import (
 
 GIB: Final = 2**30
 MIB: Final = 2**20
+RESIDUE: Final = 1 * GIB
 CARD: Final = Device(index=0, total=24 * GIB, margin=1 * GIB)
 ARBITER: Final = MemoryArbiter(tolerance=64 * MIB)
 VLLM: Final = Tenant(
@@ -49,10 +50,16 @@ def _apply(state: State, actions: tuple[Action, ...]) -> State:
         **{a.tenant: Phase.AWAKE for a in actions if isinstance(a, Wake | Start)},
     }
     limits = {a.tenant: a.limit for a in actions if isinstance(a, SetLimit)}
+    slept = {a.tenant for a in actions if isinstance(a, Sleep)}
     return replace(
         state,
         tenants=tuple(
-            replace(t, phase=phases.get(t.name, t.phase), kv_limit=limits.get(t.name, t.kv_limit))
+            replace(
+                t,
+                phase=phases.get(t.name, t.phase),
+                kv_limit=limits.get(t.name, t.kv_limit),
+                measured=min(t.measured, RESIDUE) if t.name in slept else t.measured,
+            )
             for t in state.tenants
         ),
     )
@@ -180,6 +187,14 @@ async def test_foreign_memory_is_never_given_away() -> None:
     hold, limit = ARBITER.run(State((busy,), (VLLM, EMBED, RERANK)))
     assert isinstance(hold, Hold)
     assert limit == SetLimit("vllm", VLLM.request - VLLM.measured)
+
+
+async def test_a_sleeping_engine_still_holds_its_context() -> None:
+    asleep = replace(VLLM, phase=Phase.ASLEEP, measured=RESIDUE)
+    big = replace(MOSS, request=CARD.total - CARD.margin - RESIDUE // 2)
+    (action,) = ARBITER.run(State((CARD,), (asleep, big)))
+    assert isinstance(action, Hold)
+    assert ARBITER.run(State((CARD,), (asleep, replace(big, request=big.request - RESIDUE)))) == (Start("moss"),)
 
 
 async def test_devices_are_arbitrated_apart() -> None:

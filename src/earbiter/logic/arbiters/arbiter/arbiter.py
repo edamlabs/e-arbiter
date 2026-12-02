@@ -199,10 +199,16 @@ class MemoryArbiter(ArbiterPort):
                 return SetLimit(tenant.name, limit)
 
     def _run_device(self, device: Device, tenants: list[Tenant], needed: dict[str, str]) -> list[Action]:
-        """The actions of one device; `needed` spans every device, since a tenant may need one on another card."""
+        """The actions of one device; `needed` spans every device, since a tenant may need one on another card. An
+        exclusive is measured against the card less what its sleeping elastics still hold (their CUDA context)."""
         budget = self._run_budget(device, tenants)
         exclusive = any(t.kind is TenantClass.EXCLUSIVE and t.phase in {Phase.AWAKE, Phase.PENDING} for t in tenants)
-        return self._run_exclusive(tenants, budget, needed) if exclusive else self._run_elastic(tenants, budget, needed)
+        residue = sum(t.measured for t in tenants if t.kind is TenantClass.ELASTIC and t.phase is Phase.ASLEEP)
+        return (
+            self._run_exclusive(tenants, budget - residue, needed)
+            if exclusive
+            else self._run_elastic(tenants, budget, needed)
+        )
 
     ############################################################
 
