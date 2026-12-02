@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- A hold is logged and published to `recent` once, when it appears, not on every pass: with docling labelled (2 GiB
+  burst) and both TEIs up, the card is over-committed and vLLM is held at its floor for as long as it lasts — every
+  2 s a warning, and the e-procs view's recent actions buried under the same line.
 - An awake elastic that no longer fits stays awake at its KV floor (Hold, reported) when the over-commit comes from
   tenants it outranks or from memory nobody declared; it sleeps only for other elastics or a burst that outranks it.
   A burst is admitted only when every awake elastic of its priority or higher still fits beside it. Found live under
