@@ -16,9 +16,28 @@ unused_ignore_directives = "error"
 path = "earbiter"
 depends_on = ["earbiter.cli"]
 
+### the composition root (cli/lifespan) names every concretion; the commands stand on it.
 [[modules]]
 path = "earbiter.cli"
-depends_on = ["earbiter.infra"]
+depends_on = ["earbiter.logic", "earbiter.providers", "earbiter.infra"]
+
+##### BUSINESS #####
+[[modules]]
+path = "earbiter.logic"
+depends_on = ["earbiter.ports", "earbiter.models", "earbiter.infra"]
+
+##### PROVIDERS #####
+[[modules]]
+path = "earbiter.providers"
+depends_on = ["earbiter.ports", "earbiter.models", "earbiter.infra"]
+
+[[modules]]
+path = "earbiter.ports"
+depends_on = ["earbiter.models", "earbiter.infra"]
+
+[[modules]]
+path = "earbiter.models"
+depends_on = []
 
 ##### FLOOR #####
 [[modules]]

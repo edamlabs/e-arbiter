@@ -28,12 +28,14 @@ MANIFEST: Final[Path] = Path(f"src/{PACKAGE}/.materialized.json")
 ### the floor e-arbiter shares with every house project, relative to `e_infra/`; a step that needs more adds it here. `infra/config/infra.py` stays home:
 ### upstream it pulls the whole crypto stack for one `Env` enum the logger reads.
 FILES: Final[tuple[str, ...]] = (
+    "infra/config/base.py",
     "infra/logger.py",
     "infra/proxy.py",
 )
 ### what common proves, e-arbiter re-proves: the floor's own tests, mirrored under tests/unit/earbiter. Out:
 ### `infra/test_errors.py` walks `src/e_infra` by a spelled path and module names — it proves common's tree, not ours.
 TESTS: Final[tuple[str, ...]] = (
+    "infra/config/test_base.py",
     "infra/test_logger.py",
     "infra/test_proxy.py",
 )

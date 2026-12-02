@@ -28,6 +28,8 @@ dependencies = [
     "msgspec>=0.21",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
+    "aiodocker>=0.27",
+    "nvidia-ml-py>=13.615",
 ]
 
 [project.scripts]
@@ -153,6 +155,7 @@ known-first-party = ["earbiter"]
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = [
+    "earbiter.infra.config.base.BaseSettings",
     "pydantic.BaseModel",
     "msgspec.Struct",
 ]
@@ -206,6 +209,7 @@ markers = [
 ### the floor materialized from e-arkhetypo common is proven at its source; the gate covers e-arbiter's own code.
 source_pkgs = ["earbiter"]
 omit = [
+    "*/src/earbiter/infra/config/base.py",
     "*/src/earbiter/infra/logger.py",
     "*/src/earbiter/infra/proxy.py",
 ]
