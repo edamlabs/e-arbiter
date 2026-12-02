@@ -24,7 +24,9 @@ class MemoryArbiter(ArbiterPort):
 
     Per device, residents are measured, bursts and exclusives reserve `max(request, measured)` while they run, a margin
     stays free, and what is left — the budget — goes to the elastic tenants by priority: each needs its `request` awake,
-    a kvcached one shares the surplus as its KV limit, and one that does not fit sleeps. A pending exclusive is started
+    a kvcached one shares the surplus as its KV limit, and one that does not fit sleeps. A burst asked for is admitted
+    only when its reservation puts to sleep no elastic of its priority or higher: it may shrink their KV, never sleep
+    them; it waits otherwise. A pending exclusive is started
     only when every elastic of its device sleeps and no other exclusive runs. A tenant another running tenant needs is
     never put to sleep: the decision that would is held, with its reason."""
 
@@ -44,12 +46,11 @@ class MemoryArbiter(ArbiterPort):
     @staticmethod
     def _run_budget(device: Device, tenants: list[Tenant]) -> int:
         """What the elastic tenants of a device may hold: the card, less the margin, what no tenant holds, and what the
-        other tenants hold or reserve."""
+        running tenants hold or reserve."""
         held = sum(
             t.measured if t.kind is TenantClass.RESIDENT else max(t.request, t.measured)
             for t in tenants
-            if t.kind is not TenantClass.ELASTIC
-            and (t.phase is Phase.AWAKE or (t.kind is TenantClass.BURST and t.phase is Phase.PENDING))
+            if t.kind is not TenantClass.ELASTIC and t.phase is Phase.AWAKE
         )
         return device.total - device.margin - device.foreign - held
 
@@ -108,12 +109,30 @@ class MemoryArbiter(ArbiterPort):
 
         return reduce(take, elastics, (frozenset(), 0))
 
+    def _run_admit(
+        self, elastics: list[Tenant], bursts: list[Tenant], budget: int, needed: dict[str, str]
+    ) -> tuple[list[Tenant], int]:
+        """The pending bursts admitted, by priority, and the budget their reservations leave: a burst is admitted only
+        when the elastics of its priority or higher that fit without it still fit with it."""
+
+        def admit(acc: tuple[list[Tenant], int], burst: Tenant) -> tuple[list[Tenant], int]:
+            admitted, left = acc
+            ranked = [e for e in elastics if e.priority >= burst.priority]
+            reserve = max(burst.request, burst.measured)
+            kept = self._run_fit(ranked, left, needed)[0] == self._run_fit(ranked, left - reserve, needed)[0]
+            return ([*admitted, burst], left - reserve) if kept and reserve <= left else (admitted, left)
+
+        return reduce(admit, sorted(bursts, key=lambda t: (-t.priority, t.name)), ([], budget))
+
     def _run_elastic(self, tenants: list[Tenant], budget: int, needed: dict[str, str]) -> list[Action]:
-        """Elastic tenants by priority: each that fits stays or wakes, each that does not sleeps; kvcached ones share the rest."""
+        """Elastic tenants by priority: each that fits stays or wakes, each that does not sleeps; kvcached ones share the
+        rest, after the bursts admitted."""
         elastics = sorted(
             (t for t in tenants if t.kind is TenantClass.ELASTIC and t.phase is not Phase.PENDING),
             key=lambda t: (-t.priority, t.name),
         )
+        pending = [t for t in tenants if t.kind is TenantClass.BURST and t.phase is Phase.PENDING]
+        admitted, budget = self._run_admit(elastics, pending, budget, needed)
         fits, taken = self._run_fit(elastics, budget, needed)
         moves = [
             *(Wake(t.name) for t in elastics if t.name in fits and t.phase is not Phase.AWAKE),
@@ -124,15 +143,25 @@ class MemoryArbiter(ArbiterPort):
             ),
         ]
         kept = [t for t in elastics if t.name in fits and t.phase is Phase.AWAKE]
-        return [*moves, *self._run_limits(kept, max(budget - taken, 0)), *self._run_bursts(tenants, budget, moves)]
+        return [
+            *moves,
+            *self._run_limits(kept, max(budget - taken, 0)),
+            *self._run_bursts(pending, {t.name for t in admitted}, moves),
+        ]
 
     @staticmethod
-    def _run_bursts(tenants: list[Tenant], budget: int, moves: list[Action]) -> list[Action]:
-        """A burst asked for starts once its reservation fits and nothing of its card is still being put to sleep."""
-        pending = [t for t in tenants if t.kind is TenantClass.BURST and t.phase is Phase.PENDING]
+    def _run_bursts(pending: list[Tenant], admitted: set[str], moves: list[Action]) -> list[Action]:
+        """A burst admitted starts once nothing of its card is still being put to sleep; one not admitted waits."""
         sleeping = any(isinstance(m, Sleep | Hold) for m in moves)
         return [
-            Start(t.name) if budget >= 0 and not sleeping else Hold(t.name, "its card is not ready for it")
+            Start(t.name)
+            if t.name in admitted and not sleeping
+            else Hold(
+                t.name,
+                "its card is not ready for it"
+                if t.name in admitted
+                else "it would put to sleep an elastic tenant of its priority or higher",
+            )
             for t in pending
         ]
 

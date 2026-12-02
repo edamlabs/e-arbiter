@@ -52,7 +52,7 @@ Labels, all under the prefix (`ARBITER_PREFIX`, default `arbiter.`):
 |---|---|---|
 | `class` | all | `elastic`, `resident`, `burst` or `exclusive` |
 | `request` | elastic, burst, exclusive | bytes (`19GiB`): an elastic's minimum awake footprint (weights + one request's KV), a burst's or exclusive's reservation |
-| `priority` | elastic, exclusive | higher keeps memory longer, is admitted first |
+| `priority` | elastic, burst, exclusive | higher keeps memory longer, is admitted first; a burst sleeps only elastics below it |
 | `gpu` | all | the device index (default `0`) |
 | `elastic` | elastic | how it yields: `kvcached` (KV limit, then sleep), `sleep`, or `stop` |
 | `url` | elastic | the engine's base URL, for its sleep endpoints |
@@ -68,8 +68,9 @@ each engine's sleep state and KV pool asked of the engine — and a pure arbiter
   holds (other processes, the driver, a desktop) is never given away; a margin stays free;
 - what is left goes to the elastic tenants by priority: each needs its `request` awake, a kvcached one's KV limit is
   its floor plus its share of the surplus, and one that does not fit sleeps;
-- a burst or exclusive asked for with `arbiter run` starts only once its card is ready — the elastics in its way
-  asleep first, so it never races them for memory;
+- a burst asked for (`arbiter run`, or Sablier through the gate) may shrink the elastics' KV, but never puts to sleep
+  one of its priority or higher: it waits instead — give it a higher `priority` to let it sleep them; an exclusive
+  takes the card, every elastic asleep first, so it never races them for memory;
 - a tenant another running tenant `needs` is never put to sleep: the decision is held, and reported.
 
 Its invariants are property-tested (hypothesis): no KV limit under a tenant's floor, an exclusive starts alone, a
