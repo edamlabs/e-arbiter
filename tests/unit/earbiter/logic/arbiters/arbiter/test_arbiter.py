@@ -73,12 +73,21 @@ async def test_house_limit_unchanged_within_tolerance_asks_nothing() -> None:
     assert ARBITER.run(State((CARD,), (settled, EMBED, RERANK))) == ()
 
 
-async def test_burst_that_leaves_no_room_sleeps_the_elastic() -> None:
-    assert ARBITER.run(State((CARD,), (VLLM, EMBED, RERANK, DOCLING))) == (Sleep("vllm"),)
+async def test_burst_that_outranks_and_leaves_no_room_sleeps_the_elastic() -> None:
+    ranked = replace(DOCLING, priority=1)
+    assert ARBITER.run(State((CARD,), (VLLM, EMBED, RERANK, ranked))) == (Sleep("vllm"),)
+
+
+async def test_burst_it_outranks_leaves_the_elastic_awake_at_its_floor() -> None:
+    actions = ARBITER.run(State((CARD,), (VLLM, EMBED, RERANK, DOCLING)))
+    assert actions == (
+        Hold("vllm", "the card is over-committed by tenants it outranks: kept awake at its floor"),
+        SetLimit("vllm", VLLM.request - VLLM.measured),
+    )
 
 
 async def test_burst_that_needs_the_elastic_holds_instead_of_sleeping_it() -> None:
-    needy = replace(DOCLING, needs=frozenset({"vllm"}))
+    needy = replace(DOCLING, needs=frozenset({"vllm"}), priority=1)
     (action,) = ARBITER.run(State((CARD,), (VLLM, EMBED, RERANK, needy)))
     assert isinstance(action, Hold)
     assert action.tenant == "vllm"
@@ -168,7 +177,9 @@ async def test_burst_asked_that_fits_starts_at_once() -> None:
 
 async def test_foreign_memory_is_never_given_away() -> None:
     busy = replace(CARD, foreign=4 * GIB)
-    assert ARBITER.run(State((busy,), (VLLM, EMBED, RERANK))) == (Sleep("vllm"),)
+    hold, limit = ARBITER.run(State((busy,), (VLLM, EMBED, RERANK)))
+    assert isinstance(hold, Hold)
+    assert limit == SetLimit("vllm", VLLM.request - VLLM.measured)
 
 
 async def test_devices_are_arbitrated_apart() -> None:
