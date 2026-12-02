@@ -11,6 +11,8 @@ from unit.earbiter.logic.arbiters.infra.conftest import (
     FakeIntents,
     FakeKv,
     FakeServe,
+    FakeSessions,
+    FakeSnapshots,
     FakeWorld,
 )
 
@@ -27,6 +29,8 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeWorld:
     monkeypatch.setattr(lifespan, "VllmDriver", lambda timeout: FakeServe(shared))
     monkeypatch.setattr(lifespan, "KvcachedDriver", lambda: FakeKv(shared))
     monkeypatch.setattr(lifespan, "FileDriver", lambda root: FakeIntents(shared))
+    monkeypatch.setattr(lifespan, "FileSnapshotDriver", lambda root: FakeSnapshots(shared))
+    monkeypatch.setattr(lifespan, "SablierDriver", lambda url, timeout: FakeSessions(shared))
     monkeypatch.setenv("ARBITER_STATE", str(tmp_path))
     monkeypatch.setenv("ARBITER_TICK", "0.01")
     return shared

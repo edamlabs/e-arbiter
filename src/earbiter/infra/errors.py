@@ -31,6 +31,14 @@ class IntentError(ProviderError):
     """The intent store's directory could not be read or written."""
 
 
+class SnapshotError(ProviderError):
+    """The snapshot could not be published."""
+
+
+class SessionError(ProviderError):
+    """The session keeper could not be read."""
+
+
 ##### LOGIC #####
 class LabelError(CoreError):
     """A container declares arbiter labels that do not form a tenant."""

@@ -145,8 +145,15 @@ async def test_footprint_past_request_holds_the_limit() -> None:
     assert isinstance(action, Hold)
 
 
-async def test_burst_asked_sleeps_the_elastic_first_and_starts_after() -> None:
+async def test_burst_asked_never_sleeps_an_elastic_of_its_priority() -> None:
     asked = replace(DOCLING, phase=Phase.PENDING)
+    actions = ARBITER.run(State((CARD,), (VLLM, EMBED, RERANK, asked)))
+    assert Hold("docling", "it would put to sleep an elastic tenant of its priority or higher") in actions
+    assert not any(isinstance(a, Sleep) for a in actions)
+
+
+async def test_burst_of_higher_priority_sleeps_the_elastic_first_and_starts_after() -> None:
+    asked = replace(DOCLING, phase=Phase.PENDING, priority=1)
     first = State((CARD,), (VLLM, EMBED, RERANK, asked))
     assert ARBITER.run(first) == (Sleep("vllm"), Hold("docling", "its card is not ready for it"))
     assert ARBITER.run(_apply(first, (Sleep("vllm"),))) == (Start("docling"),)
