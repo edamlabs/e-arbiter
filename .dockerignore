@@ -1,0 +1,6 @@
+.venv
+.git
+.ergon
+tests
+site
+**/__pycache__

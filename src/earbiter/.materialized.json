@@ -1,6 +1,8 @@
 [
+  "src/earbiter/infra/config/base.py",
   "src/earbiter/infra/logger.py",
   "src/earbiter/infra/proxy.py",
+  "tests/unit/earbiter/infra/config/test_base.py",
   "tests/unit/earbiter/infra/test_logger.py",
   "tests/unit/earbiter/infra/test_proxy.py"
 ]
